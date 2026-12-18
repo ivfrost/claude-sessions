@@ -5,7 +5,7 @@ Usage: claude-sessions [--list] [--all] [--active] [--remove TARGET...] [project
   --list, -l  print id, modified time and title, then exit
   --all, -a   include sessions from every project (default: current directory only)
   --active    also show currently running sessions
-  --remove, -rm  delete sessions by list number, id or id prefix, without prompting
+  --remove, --rm, -rm  delete sessions by list number, id or id prefix, without prompting
   --help, -h  show this help
   project-path  defaults to the current directory
 
@@ -282,8 +282,8 @@ def main():
     listing = "--list" in args or "-l" in args
     all_projects = "--all" in args or "-a" in args
     include_active = "--active" in args
-    remove = "--remove" in args or "-rm" in args
-    args = [a for a in args if a not in ("--list", "-l", "--all", "-a", "--active", "--remove", "-rm")]
+    remove = any(a in args for a in ("--remove", "--rm", "-rm"))
+    args = [a for a in args if a not in ("--list", "-l", "--all", "-a", "--active", "--remove", "--rm", "-rm")]
     targets = args if remove else []
     if remove and not targets:
         sys.exit("Usage: claude-sessions [--all] [--active] --remove TARGET...")

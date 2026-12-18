@@ -18,7 +18,7 @@ claude-sessions [--list] [--all] [--active] [--remove TARGET...] [project-path]
 | `--list`, `-l` | Print sessions and exit instead of opening the picker |
 | `--all`, `-a` | Include sessions from every project (default: current directory only) |
 | `--active` | Also show currently running sessions (marked with a green `●`) |
-| `--remove`, `-rm` | Delete sessions by list number, id, or unique id prefix, without prompting |
+| `--remove`, `--rm`, `-rm` | Delete sessions by list number, id, or unique id prefix, without prompting |
 | `--help`, `-h` | Show help |
 
 `project-path` defaults to the current directory.
