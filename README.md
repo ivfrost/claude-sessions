@@ -18,17 +18,16 @@ claude-sessions [--list] [--all] [--active] [--remove TARGET...] [project-path]
 | `--list`, `-l` | Print sessions and exit instead of opening the picker |
 | `--all`, `-a` | Include sessions from every project (default: current directory only) |
 | `--active` | Also show currently running sessions (marked with a green `●`) |
-| `--remove`, `--rm`, `-rm` | Delete sessions by list number, id, or unique id prefix, without prompting |
+| `--remove`, `--rm`, `-rm` | Delete sessions by id or unique id prefix, without prompting |
 | `--help`, `-h` | Show help |
 
 `project-path` defaults to the current directory.
 
-`--list` numbers the rows so you can delete by number:
+Delete sessions by id or unique prefix:
 
 ```sh
-claude-sessions -l
-claude-sessions --remove 2
-claude-sessions -a -rm 1 3 ace1
+claude-sessions -a --rm 414a61d7
+claude-sessions --remove 414a61d7-f114-4b1c-aeee-6776e3e63e1a
 ```
 
 Without `--list`, sessions are shown in an fzf picker. Select with Space, Enter deletes the selection, Ctrl-O resumes the highlighted session in its project directory, Esc quits. Deletion removes the transcript, session state, file history, and matching `history.jsonl` entries.
