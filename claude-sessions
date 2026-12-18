@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""List or pick-and-delete Claude Code sessions.
+"""List, resume, or delete Claude Code sessions.
 
-Usage: claude-sessions [--list] [--all] [--active] [--remove TARGET...] [project-path]
+Usage: claude-sessions [--list] [--all] [--no-active] [--remove TARGET...] [project-path]
   --list, -l  print id, modified time and title, then exit
   --all, -a   include sessions from every project (default: current directory only)
   --no-active hide currently running sessions (shown as [active] by default)
@@ -286,27 +286,27 @@ def run_interactive(pdirs, show_project, include_active):
     while True:
         rows = sessions(pdirs, active_ids(), show_project, include_active)
         if not rows:
-            print("No sessions left (active ones are skipped).")
+            print("No sessions left.")
             return
         by_id = {sid: row for row in rows for sid in [row[1]]}
         res = subprocess.run(
             ["fzf", "--ansi", "--multi", "--no-sort", "--layout=reverse",
              "--bind=space:toggle+down",
-             "--expect=ctrl-o",
-             "--prompt=delete session> ",
+             "--expect=ctrl-d,ctrl-o",
+             "--prompt=session> ",
              "--header=" + header_line(show_project),
-             "--footer=Space select · Enter delete · Ctrl-O open · Esc quit · ● active"],
+             "--footer=Enter open · Space mark · Ctrl-D delete · Esc quit · ● active"],
             input="\n".join(color_row(r, show_project) for r in rows),
             text=True, capture_output=True)
         out = res.stdout.splitlines()
         key = out[0].strip() if out else ""
         picked = [re.sub(r"\x1b\[[0-9;]*m", "", line).split()[0]
                   for line in out[1:] if line.strip()]
-        if key == "ctrl-o":
+        if key in ("", "ctrl-o"):
             if picked and picked[0] in by_id:
                 resume_session(by_id[picked[0]])
             continue
-        if not picked:
+        if key != "ctrl-d" or not picked:
             return
         print(f"\n{BOLD}Selected for deletion:{RST}")
         for sid in picked:
