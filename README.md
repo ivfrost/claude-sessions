@@ -21,7 +21,7 @@ claude-sessions [--list] [--all] [--active] [project-path]
 
 `project-path` defaults to the current directory.
 
-Without `--list`, sessions are shown in an fzf picker. Select with Space, Enter deletes the selection, Esc quits. Deletion removes the transcript, session state, file history, and matching `history.jsonl` entries.
+Without `--list`, sessions are shown in an fzf picker. Select with Space, Enter deletes the selection, Ctrl-O resumes the highlighted session in its project directory, Esc quits. Deletion removes the transcript, session state, file history, and matching `history.jsonl` entries.
 
 ## Install
 

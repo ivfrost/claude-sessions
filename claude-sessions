@@ -195,6 +195,11 @@ def run_list(pdirs, show_project, where, include_active):
         print(color_row(row, show_project) if tty else plain_row(row, show_project))
 
 
+def session_cwd(row):
+    cwd = os.path.expanduser(row[4])
+    return cwd if os.path.isdir(cwd) else os.getcwd()
+
+
 def run_interactive(pdirs, show_project, include_active):
     while True:
         rows = sessions(pdirs, active_ids(), show_project, include_active)
@@ -205,12 +210,19 @@ def run_interactive(pdirs, show_project, include_active):
         res = subprocess.run(
             ["fzf", "--ansi", "--multi", "--no-sort", "--layout=reverse",
              "--bind=space:toggle+down",
+             "--expect=ctrl-o",
              "--prompt=delete session> ",
-             "--header=" + header_line(show_project) + "\nSpace select · Enter delete · Esc quit · ● active"],
+             "--header=" + header_line(show_project) + "\nSpace select · Enter delete · Ctrl-O open · Esc quit · ● active"],
             input="\n".join(color_row(r, show_project) for r in rows),
             text=True, capture_output=True)
+        out = res.stdout.splitlines()
+        key = out[0].strip() if out else ""
         picked = [re.sub(r"\x1b\[[0-9;]*m", "", line).split()[0]
-                  for line in res.stdout.splitlines() if line.strip()]
+                  for line in out[1:] if line.strip()]
+        if key == "ctrl-o":
+            if picked and picked[0] in by_id:
+                subprocess.run(["claude", "--resume", picked[0]], cwd=session_cwd(by_id[picked[0]]))
+            continue
         if not picked:
             return
         print(f"\n{BOLD}Selected for deletion:{RST}")
