@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """List or pick-and-delete Claude Code sessions.
 
-Usage: claude-sessions [--list] [--all] [--active] [project-path]
+Usage: claude-sessions [--list] [--all] [--active] [--remove TARGET...] [project-path]
   --list, -l  print id, modified time and title, then exit
   --all, -a   include sessions from every project (default: current directory only)
   --active    also show currently running sessions
+  --remove, -rm  delete sessions by list number, id or id prefix, without prompting
+  --help, -h  show this help
   project-path  defaults to the current directory
 
 Interactive mode is full-screen and stays open: after a deletion the list
@@ -179,8 +181,9 @@ def color_row(row, show_project):
     return f"{YELLOW}{sid}{RST}  {CYAN}{date_of(m):<16}{RST}  {mark}{BOLD}{title[:90]}{RST}"
 
 
-def header_line(show_project):
-    return f"{'ID':<36}  {'MODIFIED':<16}  " + (f"{'PROJECT':<24}  " if show_project else "") + "TITLE"
+def header_line(show_project, numbered=False):
+    pre = f"{'#':<3}  " if numbered else ""
+    return pre + f"{'ID':<36}  {'MODIFIED':<16}  " + (f"{'PROJECT':<24}  " if show_project else "") + "TITLE"
 
 
 def run_list(pdirs, show_project, where, include_active):
@@ -190,9 +193,34 @@ def run_list(pdirs, show_project, where, include_active):
         return
     tty = sys.stdout.isatty()
     print(f"{BOLD if tty else ''}{len(rows)} session(s) — {where}{RST if tty else ''}\n")
-    print(header_line(show_project))
-    for row in rows:
-        print(color_row(row, show_project) if tty else plain_row(row, show_project))
+    print(header_line(show_project, True))
+    for i, row in enumerate(rows, 1):
+        line = color_row(row, show_project) if tty else plain_row(row, show_project)
+        print(f"{i:<3}  {line}")
+
+
+def run_remove(pdirs, include_active, targets):
+    rows = sessions(pdirs, active_ids(), True, include_active)
+    failed = False
+    for t in targets:
+        if t.isdigit() and 1 <= int(t) <= len(rows):
+            row = rows[int(t) - 1]
+        else:
+            exact = [r for r in rows if r[1] == t]
+            pref = exact or [r for r in rows if r[1].startswith(t)]
+            if len(pref) > 1:
+                print(f"Ambiguous session: {t} ({len(pref)} matches)", file=sys.stderr)
+                failed = True
+                continue
+            row = pref[0] if pref else None
+        if not row:
+            print(f"No session: {t}", file=sys.stderr)
+            failed = True
+            continue
+        sid = row[1]
+        removed = delete_session(row[3], sid)
+        print(f"{BOLD}Deleted{RST} {sid}: {len(removed)} item(s)")
+    return 1 if failed else 0
 
 
 def session_cwd(row):
@@ -248,21 +276,30 @@ def run_interactive(pdirs, show_project, include_active):
 
 def main():
     args = sys.argv[1:]
+    if "-h" in args or "--help" in args:
+        print(__doc__.strip())
+        return
     listing = "--list" in args or "-l" in args
     all_projects = "--all" in args or "-a" in args
     include_active = "--active" in args
-    args = [a for a in args if a not in ("--list", "-l", "--all", "-a", "--active")]
+    remove = "--remove" in args or "-rm" in args
+    args = [a for a in args if a not in ("--list", "-l", "--all", "-a", "--active", "--remove", "-rm")]
+    targets = args if remove else []
+    if remove and not targets:
+        sys.exit("Usage: claude-sessions [--all] [--active] --remove TARGET...")
     show_project = all_projects
     if all_projects:
         pdirs = sorted(p for p in (claude_dir() / "projects").glob("*") if p.is_dir())
         where = "all projects"
     else:
-        target = os.path.abspath(args[0]) if args else os.getcwd()
+        target = os.path.abspath(args[0]) if args and not remove else os.getcwd()
         pdir = project_dir(target)
         if not pdir.is_dir():
             sys.exit(f"No sessions directory: {pdir}\nRun with --all to see every project.")
         pdirs = [pdir]
         where = short_path(target)
+    if remove:
+        sys.exit(run_remove(pdirs, include_active, targets))
     if listing:
         run_list(pdirs, show_project, where, include_active)
     else:
