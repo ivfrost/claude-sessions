@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""List or pick-and-delete Claude Code sessions.
+
+Usage: claude-sessions [--list] [--all] [--active] [project-path]
+  --list, -l  print id, modified time and title, then exit
+  --all, -a   include sessions from every project (default: current directory only)
+  --active    also show currently running sessions
+  project-path  defaults to the current directory
+
+Interactive mode is full-screen and stays open: after a deletion the list
+refreshes; Esc/Ctrl-C quits.
+"""
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+BOLD, DIM, CYAN, YELLOW, GREEN, RED, RST = (
+    "\033[1m", "\033[2m", "\033[36m", "\033[33m", "\033[32m", "\033[31m", "\033[0m")
+
+
+def claude_dir():
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
+
+
+def project_dir(arg=None):
+    path = os.path.abspath(arg) if arg else os.getcwd()
+    return claude_dir() / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", path)
+
+
+def active_ids():
+    ids = set()
+    for f in glob.glob(str(claude_dir() / "sessions" / "*.json")):
+        try:
+            d = json.loads(Path(f).read_text())
+            os.kill(int(d["pid"]), 0)
+            ids.add(d.get("sessionId"))
+        except Exception:
+            pass
+    return ids
+
+
+def clean_text(s):
+    s = re.sub(r"<[^>]+>", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def read_session(f):
+    title = prompt = cwd = custom = agent = summary = first_user = ""
+    try:
+        with open(f, errors="replace") as fh:
+            for line in fh:
+                if not cwd and '"cwd"' in line:
+                    try:
+                        cwd = json.loads(line).get("cwd") or ""
+                    except ValueError:
+                        pass
+                if not any(k in line for k in (
+                        "ai-title", "last-prompt", "custom-title", "agent-name",
+                        '"type":"summary"', '"type": "summary"',
+                        '"type":"user"', '"type": "user"')):
+                    continue
+                try:
+                    o = json.loads(line)
+                except ValueError:
+                    continue
+                t = o.get("type")
+                if t == "ai-title" and o.get("aiTitle"):
+                    title = o["aiTitle"]
+                elif t == "last-prompt" and o.get("lastPrompt"):
+                    prompt = o["lastPrompt"]
+                elif t == "custom-title" and o.get("customTitle"):
+                    custom = o["customTitle"]
+                elif t == "agent-name" and o.get("agentName"):
+                    agent = o["agentName"]
+                elif t == "summary" and o.get("summary"):
+                    summary = o["summary"]
+                elif t == "user" and not first_user and not o.get("isSidechain"):
+                    c = (o.get("message") or {}).get("content")
+                    if isinstance(c, str):
+                        text = c
+                    elif isinstance(c, list):
+                        text = " ".join(b.get("text", "") for b in c
+                                        if isinstance(b, dict) and b.get("type") == "text")
+                    else:
+                        text = ""
+                    if text.lstrip().startswith(("<system-reminder>", "<command-", "<local-command")):
+                        continue
+                    text = clean_text(text)
+                    if text:
+                        first_user = text
+    except OSError:
+        pass
+    if prompt.lstrip().startswith(("/", "[Image", "[Pasted")):
+        prompt = ""
+    pick = next((s for s in (custom, title, agent, prompt, summary, first_user) if s), "")
+    return (pick or "(no title)").replace("\n", " "), cwd
+
+
+def short_path(p):
+    home = str(Path.home())
+    return ("~" + p[len(home):]) if p == home or p.startswith(home + "/") else p
+
+
+def sessions(pdirs, active, show_project, include_active=False):
+    rows = []
+    for pdir in pdirs:
+        for f in glob.glob(str(pdir / "*.jsonl")):
+            sid = Path(f).stem
+            if not UUID_RE.match(sid) or (sid in active and not include_active):
+                continue
+            title, cwd = read_session(f)
+            proj = short_path(cwd or pdir.name)
+            rows.append((os.path.getmtime(f), sid, title, str(pdir), proj, sid in active))
+    rows.sort(reverse=True)
+    if not show_project:
+        rows = [(m, sid, t, p, "", a) for m, sid, t, p, _, a in rows]
+    return rows
+
+
+def delete_session(pdir, sid):
+    removed = []
+    pdir = Path(pdir)
+    files = [pdir / f"{sid}.jsonl"]
+    files += [Path(p) for p in glob.glob(str(pdir / f"{sid}.orphaned-*.jsonl"))]
+    files += [Path(p) for p in glob.glob(str(pdir / f"{sid}.jsonl.superseded-*"))]
+    for p in files:
+        if p.exists():
+            p.unlink()
+            removed.append(str(p))
+    for d in (pdir / sid, claude_dir() / "file-history" / sid, claude_dir() / "session-env" / sid):
+        if d.is_dir():
+            shutil.rmtree(d)
+            removed.append(str(d))
+    hist = claude_dir() / "history.jsonl"
+    if hist.exists():
+        kept, dropped = [], 0
+        for line in hist.read_text(errors="replace").splitlines(keepends=True):
+            try:
+                o = json.loads(line)
+            except ValueError:
+                o = {}
+            if o.get("sessionId") == sid:
+                dropped += 1
+            else:
+                kept.append(line)
+        if dropped:
+            tmp = hist.with_name(".history.jsonl.tmp")
+            tmp.write_text("".join(kept))
+            tmp.chmod(hist.stat().st_mode & 0o777)
+            tmp.replace(hist)
+            removed.append(f"{hist} ({dropped} lines)")
+    return removed
+
+
+def date_of(mtime):
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(mtime))
+
+
+def plain_row(row, show_project):
+    m, sid, title, _, proj, is_active = row
+    mark = "[active] " if is_active else ""
+    if show_project:
+        return f"{sid}  {date_of(m):<16}  {proj[:24]:<24}  {mark}{title[:90]}"
+    return f"{sid}  {date_of(m):<16}  {mark}{title[:90]}"
+
+
+def color_row(row, show_project):
+    m, sid, title, _, proj, is_active = row
+    mark = f"{GREEN}● {RST}" if is_active else ""
+    if show_project:
+        return f"{YELLOW}{sid}{RST}  {CYAN}{date_of(m):<16}{RST}  {GREEN}{proj[:24]:<24}{RST}  {mark}{BOLD}{title[:90]}{RST}"
+    return f"{YELLOW}{sid}{RST}  {CYAN}{date_of(m):<16}{RST}  {mark}{BOLD}{title[:90]}{RST}"
+
+
+def header_line(show_project):
+    return f"{'ID':<36}  {'MODIFIED':<16}  " + (f"{'PROJECT':<24}  " if show_project else "") + "TITLE"
+
+
+def run_list(pdirs, show_project, where, include_active):
+    rows = sessions(pdirs, active_ids(), show_project, include_active)
+    if not rows:
+        print("No sessions (active ones are skipped).")
+        return
+    tty = sys.stdout.isatty()
+    print(f"{BOLD if tty else ''}{len(rows)} session(s) — {where}{RST if tty else ''}\n")
+    print(header_line(show_project))
+    for row in rows:
+        print(color_row(row, show_project) if tty else plain_row(row, show_project))
+
+
+def run_interactive(pdirs, show_project, include_active):
+    while True:
+        rows = sessions(pdirs, active_ids(), show_project, include_active)
+        if not rows:
+            print("No sessions left (active ones are skipped).")
+            return
+        by_id = {sid: row for row in rows for sid in [row[1]]}
+        res = subprocess.run(
+            ["fzf", "--ansi", "--multi", "--no-sort", "--layout=reverse",
+             "--bind=space:toggle+down",
+             "--prompt=delete session> ",
+             "--header=" + header_line(show_project) + "\nSpace select · Enter delete · Esc quit · ● active"],
+            input="\n".join(color_row(r, show_project) for r in rows),
+            text=True, capture_output=True)
+        picked = [re.sub(r"\x1b\[[0-9;]*m", "", line).split()[0]
+                  for line in res.stdout.splitlines() if line.strip()]
+        if not picked:
+            return
+        print(f"\n{BOLD}Selected for deletion:{RST}")
+        for sid in picked:
+            row = by_id.get(sid)
+            if row:
+                m, _, title, _, proj, is_active = row
+                extra = f"  {GREEN}{proj}{RST}" if show_project else ""
+                mark = f"{GREEN}● {RST}" if is_active else ""
+                print(f"  {YELLOW}{sid}{RST}  {CYAN}{date_of(m)}{RST}{extra}  {mark}{title[:90]}")
+        if input(f"{RED}Delete {len(picked)} session(s)?{RST} [y/N] ").strip().lower() not in ("y", "yes"):
+            print("Aborted.\n")
+            continue
+        for sid in picked:
+            row = by_id.get(sid)
+            if not row:
+                continue
+            removed = delete_session(row[3], sid)
+            print(f"{BOLD}Deleted{RST} {sid}: {len(removed)} item(s)")
+        print()
+
+
+def main():
+    args = sys.argv[1:]
+    listing = "--list" in args or "-l" in args
+    all_projects = "--all" in args or "-a" in args
+    include_active = "--active" in args
+    args = [a for a in args if a not in ("--list", "-l", "--all", "-a", "--active")]
+    show_project = all_projects
+    if all_projects:
+        pdirs = sorted(p for p in (claude_dir() / "projects").glob("*") if p.is_dir())
+        where = "all projects"
+    else:
+        target = os.path.abspath(args[0]) if args else os.getcwd()
+        pdir = project_dir(target)
+        if not pdir.is_dir():
+            sys.exit(f"No sessions directory: {pdir}\nRun with --all to see every project.")
+        pdirs = [pdir]
+        where = short_path(target)
+    if listing:
+        run_list(pdirs, show_project, where, include_active)
+    else:
+        run_interactive(pdirs, show_project, include_active)
+
+
+if __name__ == "__main__":
+    main()
