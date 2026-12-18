@@ -224,6 +224,42 @@ def session_cwd(row):
     return cwd if os.path.isdir(cwd) else os.getcwd()
 
 
+def bin_path(name):
+    return shutil.which(name) or str(Path.home() / ".local/bin" / name)
+
+
+def session_models(f):
+    models = set()
+    try:
+        with open(f, errors="replace") as fh:
+            for line in fh:
+                if '"model"' not in line:
+                    continue
+                try:
+                    o = json.loads(line)
+                except ValueError:
+                    continue
+                m = (o.get("message") or {}).get("model") or ""
+                if o.get("type") == "assistant" and m and m != "<synthetic>":
+                    models.add(m)
+    except OSError:
+        pass
+    return models
+
+
+def resume_session(row):
+    sid, pdir = row[1], row[3]
+    deepseek = any(m.startswith("deepseek")
+                   for m in session_models(Path(pdir) / f"{sid}.jsonl"))
+    env = os.environ.copy()
+    # Don't leak the deepseek wrapper's env into an Anthropic session.
+    if not deepseek and env.get("ANTHROPIC_BASE_URL", "").startswith("https://api.deepseek.com"):
+        for k in [k for k in env if k.startswith(("ANTHROPIC_", "CLAUDE_CODE_"))]:
+            env.pop(k)
+    launcher = bin_path("claude-deepseek" if deepseek else "claude")
+    subprocess.run([launcher, "--resume", sid], cwd=session_cwd(row), env=env)
+
+
 def run_interactive(pdirs, show_project, include_active):
     while True:
         rows = sessions(pdirs, active_ids(), show_project, include_active)
@@ -246,7 +282,7 @@ def run_interactive(pdirs, show_project, include_active):
                   for line in out[1:] if line.strip()]
         if key == "ctrl-o":
             if picked and picked[0] in by_id:
-                subprocess.run(["claude", "--resume", picked[0]], cwd=session_cwd(by_id[picked[0]]))
+                resume_session(by_id[picked[0]])
             continue
         if not picked:
             return
