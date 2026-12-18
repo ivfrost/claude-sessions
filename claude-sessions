@@ -212,7 +212,8 @@ def run_interactive(pdirs, show_project, include_active):
              "--bind=space:toggle+down",
              "--expect=ctrl-o",
              "--prompt=delete session> ",
-             "--header=" + header_line(show_project) + "\nSpace select · Enter delete · Ctrl-O open · Esc quit · ● active"],
+             "--header=" + header_line(show_project),
+             "--footer=Space select · Enter delete · Ctrl-O open · Esc quit · ● active"],
             input="\n".join(color_row(r, show_project) for r in rows),
             text=True, capture_output=True)
         out = res.stdout.splitlines()
