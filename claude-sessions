@@ -247,17 +247,39 @@ def session_models(f):
     return models
 
 
+DEEPSEEK_ENV = {
+    "ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic",
+    "ANTHROPIC_MODEL": "deepseek-flash[1m]",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "deepseek-flash[1m]",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek-flash[1m]",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "deepseek-flash",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL_SUPPORTED_CAPABILITIES": "effort",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL_SUPPORTED_CAPABILITIES": "effort",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL_SUPPORTED_CAPABILITIES": "effort",
+    "CLAUDE_CODE_SUBAGENT_MODEL": "deepseek-flash",
+    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "786432",
+}
+
+
 def resume_session(row):
     sid, pdir = row[1], row[3]
     deepseek = any(m.startswith("deepseek")
                    for m in session_models(Path(pdir) / f"{sid}.jsonl"))
     env = os.environ.copy()
-    # Don't leak the deepseek wrapper's env into an Anthropic session.
-    if not deepseek and env.get("ANTHROPIC_BASE_URL", "").startswith("https://api.deepseek.com"):
-        for k in [k for k in env if k.startswith(("ANTHROPIC_", "CLAUDE_CODE_"))]:
-            env.pop(k)
-    launcher = bin_path("claude-deepseek" if deepseek else "claude")
-    subprocess.run([launcher, "--resume", sid], cwd=session_cwd(row), env=env)
+    if deepseek:
+        try:
+            token = (Path.home() / ".config/deepseek/key").read_text().strip()
+        except OSError:
+            print("Missing DeepSeek key: ~/.config/deepseek/key", file=sys.stderr)
+            return
+        env.update(DEEPSEEK_ENV)
+        env["ANTHROPIC_AUTH_TOKEN"] = token
+    else:
+        # Don't leak inherited DeepSeek env into an Anthropic session.
+        if env.get("ANTHROPIC_BASE_URL", "").startswith("https://api.deepseek.com"):
+            for k in [k for k in env if k.startswith(("ANTHROPIC_", "CLAUDE_CODE_"))]:
+                env.pop(k)
+    subprocess.run([bin_path("claude"), "--resume", sid], cwd=session_cwd(row), env=env)
 
 
 def run_interactive(pdirs, show_project, include_active):
